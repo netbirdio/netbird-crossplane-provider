@@ -34,13 +34,13 @@ const (
 	testSlow = 4 * testTimeout
 )
 
-// configureForTest sets the shared client's timeout and restores the previous
-// client when the test ends.
-func configureForTest(t *testing.T, timeout time.Duration) {
+// configureForTest replaces the shared client and restores the previous one when
+// the test ends.
+func configureForTest(t *testing.T, cfg HTTPConfig) {
 	t.Helper()
 	previous := sharedHTTP
 	t.Cleanup(func() { sharedHTTP = previous })
-	if err := Configure(HTTPConfig{Timeout: timeout}); err != nil {
+	if err := Configure(cfg); err != nil {
 		t.Fatalf("Configure: %v", err)
 	}
 }
@@ -94,7 +94,7 @@ func assertClientTimeout(ctx context.Context, t *testing.T, err error) {
 // TestHungReadTimesOut goes through the AuthManager's SDK client, so it also
 // covers the wiring of the shared client into it.
 func TestHungReadTimesOut(t *testing.T) {
-	configureForTest(t, testTimeout)
+	configureForTest(t, HTTPConfig{Timeout: testTimeout})
 	srv := hungServer(t)
 
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
@@ -114,7 +114,7 @@ func TestHungReadTimesOut(t *testing.T) {
 }
 
 func TestMutationIsNotCutOff(t *testing.T) {
-	configureForTest(t, testTimeout)
+	configureForTest(t, HTTPConfig{Timeout: testTimeout})
 	srv := slowServer(t, `{}`)
 
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
@@ -134,7 +134,7 @@ func TestMutationIsNotCutOff(t *testing.T) {
 }
 
 func TestHungTokenRequestTimesOut(t *testing.T) {
-	configureForTest(t, testTimeout)
+	configureForTest(t, HTTPConfig{Timeout: testTimeout})
 	srv := hungServer(t)
 
 	ctx := guardContext(t)
@@ -143,7 +143,7 @@ func TestHungTokenRequestTimesOut(t *testing.T) {
 }
 
 func TestZeroTimeoutDisablesIt(t *testing.T) {
-	configureForTest(t, 0)
+	configureForTest(t, HTTPConfig{})
 	srv := slowServer(t, `{}`)
 
 	req, err := http.NewRequestWithContext(guardContext(t), http.MethodGet, srv.URL, nil)
@@ -157,10 +157,17 @@ func TestZeroTimeoutDisablesIt(t *testing.T) {
 	_ = res.Body.Close()
 }
 
-func TestConfigureRejectsNegativeTimeout(t *testing.T) {
+func TestConfigureRejectsNegativeValues(t *testing.T) {
 	previous := sharedHTTP
-	if err := Configure(HTTPConfig{Timeout: -time.Second}); err == nil {
-		t.Fatal("expected an error for a negative timeout")
+	for name, cfg := range map[string]HTTPConfig{
+		"Timeout":    {Timeout: -time.Second},
+		"MaxRetries": {MaxRetries: -1},
+		"Backoff":    {Backoff: -time.Second},
+		"MaxBackoff": {MaxBackoff: -time.Second},
+	} {
+		if err := Configure(cfg); err == nil {
+			t.Errorf("%s: expected an error for a negative value", name)
+		}
 	}
 	if sharedHTTP != previous {
 		t.Fatal("a rejected configuration must not replace the shared client")

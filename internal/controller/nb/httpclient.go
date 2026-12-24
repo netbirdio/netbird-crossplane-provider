@@ -23,26 +23,69 @@ import (
 	"github.com/pkg/errors"
 )
 
-// DefaultHTTPTimeout is the default timeout for requests that are safe to cut
-// off.
-const DefaultHTTPTimeout = 10 * time.Second
+// Defaults of the HTTPConfig fields.
+const (
+	DefaultHTTPTimeout         = 10 * time.Second
+	DefaultHTTPMaxRetries      = 2
+	DefaultHTTPBackoff         = 500 * time.Millisecond
+	DefaultHTTPMaxBackoff      = 5 * time.Second
+	DefaultHTTPHonorRetryAfter = true
+)
 
 // HTTPConfig configures the HTTP client shared by the whole process.
 type HTTPConfig struct {
-	// Timeout bounds GET and HEAD requests to the NetBird API, and the OAuth
-	// token request. Zero disables it.
+	// Timeout bounds each attempt of a GET or HEAD request to the NetBird API,
+	// and the OAuth token request. Zero disables it.
 	Timeout time.Duration
+
+	// MaxRetries is how many times a NetBird API request may be sent again
+	// after the first attempt. Zero disables retries.
+	MaxRetries int
+
+	// Backoff is the delay before the first retry. It doubles for each further
+	// one.
+	Backoff time.Duration
+
+	// MaxBackoff is the longest the client sleeps between two attempts.
+	MaxBackoff time.Duration
+
+	// HonorRetryAfter makes a 429 response's Retry-After header set the delay.
+	HonorRetryAfter bool
 }
 
-// sharedHTTP is the one client every AuthManager uses. It holds the default
-// configuration until Configure is called.
-var sharedHTTP = newResilientHTTPClient(HTTPConfig{Timeout: DefaultHTTPTimeout})
+// DefaultHTTPConfig returns the configuration used until Configure is called.
+func DefaultHTTPConfig() HTTPConfig {
+	return HTTPConfig{
+		Timeout:         DefaultHTTPTimeout,
+		MaxRetries:      DefaultHTTPMaxRetries,
+		Backoff:         DefaultHTTPBackoff,
+		MaxBackoff:      DefaultHTTPMaxBackoff,
+		HonorRetryAfter: DefaultHTTPHonorRetryAfter,
+	}
+}
+
+func (cfg HTTPConfig) validate() error {
+	switch {
+	case cfg.Timeout < 0:
+		return errors.Errorf("HTTP timeout must not be negative: %s", cfg.Timeout)
+	case cfg.MaxRetries < 0:
+		return errors.Errorf("HTTP max retries must not be negative: %d", cfg.MaxRetries)
+	case cfg.Backoff < 0:
+		return errors.Errorf("HTTP backoff must not be negative: %s", cfg.Backoff)
+	case cfg.MaxBackoff < 0:
+		return errors.Errorf("HTTP max backoff must not be negative: %s", cfg.MaxBackoff)
+	}
+	return nil
+}
+
+// sharedHTTP is the one client every AuthManager uses.
+var sharedHTTP = newResilientHTTPClient(DefaultHTTPConfig())
 
 // Configure replaces the shared HTTP client. It is not safe for concurrent use:
 // call it once, before the controllers are set up.
 func Configure(cfg HTTPConfig) error {
-	if cfg.Timeout < 0 {
-		return errors.Errorf("HTTP timeout must not be negative: %s", cfg.Timeout)
+	if err := cfg.validate(); err != nil {
+		return err
 	}
 	sharedHTTP = newResilientHTTPClient(cfg)
 	return nil
@@ -51,6 +94,8 @@ func Configure(cfg HTTPConfig) error {
 // resilientHTTPClient implements the NetBird SDK's HttpClient interface. Both of
 // its clients use http.DefaultTransport, so they share one connection pool.
 type resilientHTTPClient struct {
+	cfg HTTPConfig
+
 	// bounded is for requests that can be abandoned and sent again.
 	bounded *http.Client
 
@@ -62,17 +107,42 @@ type resilientHTTPClient struct {
 
 func newResilientHTTPClient(cfg HTTPConfig) *resilientHTTPClient {
 	return &resilientHTTPClient{
+		cfg:       cfg,
 		bounded:   &http.Client{Timeout: cfg.Timeout},
 		unbounded: &http.Client{},
 	}
 }
 
-// Do sends the request, applying the timeout to GET and HEAD only.
+// Do sends the request, retrying it as far as the retry policy allows. When the
+// retries are used up it returns the last response or error unchanged, so the
+// SDK still builds its APIError from the response.
 func (c *resilientHTTPClient) Do(req *http.Request) (*http.Response, error) {
-	switch req.Method {
-	case http.MethodGet, http.MethodHead:
-		return c.bounded.Do(req)
-	default:
-		return c.unbounded.Do(req)
+	attempt := req
+	for retry := 0; ; retry++ {
+		res, err := c.send(attempt)
+		if retry >= c.cfg.MaxRetries || !canRewind(req) || !shouldRetry(req, res, err) {
+			return res, err
+		}
+		delay, ok := c.cfg.retryDelay(retry, res)
+		if !ok {
+			return res, err
+		}
+		if err == nil {
+			discard(res)
+		}
+		if err := sleep(req.Context(), delay); err != nil {
+			return nil, errors.Wrap(err, "stopped waiting to retry")
+		}
+		if attempt, err = rewind(req); err != nil {
+			return nil, err
+		}
 	}
+}
+
+// send makes one attempt, applying the timeout to reads only.
+func (c *resilientHTTPClient) send(req *http.Request) (*http.Response, error) {
+	if isRead(req.Method) {
+		return c.bounded.Do(req)
+	}
+	return c.unbounded.Do(req)
 }

@@ -41,9 +41,29 @@ guide may also be of use.
 
 ### HTTP
 
-| Flag             | Env var        | Default | Description |
-|------------------|----------------|---------|-------------|
-| `--http-timeout` | `HTTP_TIMEOUT` | `10s`   | Timeout for NetBird API `GET` and `HEAD` requests and for the OAuth token request. `0` disables it; a negative value is rejected. `POST`, `PUT` and `DELETE` requests to the NetBird API are not affected: only the 1-minute reconcile deadline limits them. |
+These flags control the requests to the NetBird API.
+
+| Flag                       | Env var                  | Default | Description |
+|----------------------------|--------------------------|---------|-------------|
+| `--http-timeout`           | `HTTP_TIMEOUT`           | `10s`   | Timeout for each attempt of a `GET` or `HEAD` request, and for the OAuth token request. `0` disables it. `POST`, `PUT` and `DELETE` requests are not affected: only the 1-minute reconcile deadline limits them. |
+| `--http-max-retries`       | `HTTP_MAX_RETRIES`       | `2`     | Retries after the first attempt. `0` disables retries. |
+| `--http-backoff`           | `HTTP_BACKOFF`           | `500ms` | Delay before the first retry. It doubles for each further retry, plus up to half as much again in jitter. |
+| `--http-max-backoff`       | `HTTP_MAX_BACKOFF`       | `5s`    | Longest delay between two attempts. |
+| `--http-honor-retry-after` | `HTTP_HONOR_RETRY_AFTER` | `true`  | Wait as long as the `Retry-After` header of a 429 response asks. If that is longer than `--http-max-backoff`, the request is not retried and the reconcile loop tries again later. Turn off with `--no-http-honor-retry-after`. |
+
+Negative values are rejected.
+
+What is retried depends on whether sending the request again is safe:
+
+| Method                  | 429   | 502, 503, 504 | Timeout or connection error |
+|-------------------------|-------|---------------|-----------------------------|
+| `GET`, `HEAD`           | retry | retry         | retry                       |
+| `POST`, `PUT`, `DELETE` | retry | no retry      | no retry                    |
+
+A 429 means the request was rejected without being processed. After a 5xx
+response or a lost connection a write may already have happened, so it is not
+sent again; the next reconcile checks what exists first. The OAuth token request
+is not retried.
 
 ### Polling
 
