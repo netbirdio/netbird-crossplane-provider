@@ -146,8 +146,9 @@ func newResilientHTTPClient(cfg HTTPConfig) *resilientHTTPClient {
 }
 
 // Do sends the request, waiting for the rate limit before each attempt and
-// retrying as far as the retry policy allows. When the retries are used up it returns the last response or error unchanged, so the
-// SDK still builds its APIError from the response.
+// retrying as far as the retry policy allows. When the retries are used up it
+// returns the last response or error unchanged, so the SDK still builds its
+// APIError from the response.
 func (c *resilientHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	attempt := req
 	for retry := 0; ; retry++ {
