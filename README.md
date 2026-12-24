@@ -36,3 +36,11 @@ guide may also be of use.
 
 [CONTRIBUTING.md]: https://github.com/crossplane/crossplane/blob/master/CONTRIBUTING.md
 [provider-dev]: https://github.com/crossplane/crossplane/blob/master/contributing/guide-provider-development.md
+
+## Provider flags
+
+### Polling
+
+| Flag            | Env var       | Default | Description |
+|-----------------|---------------|---------|-------------|
+| `--poll-jitter` | `POLL_JITTER` | `10s`   | Maximum random offset added to or subtracted from the `--poll` interval, so drift checks don't run in bursts. `0` disables it. A value that is not smaller than `--poll` is lowered to half of `--poll`; a negative value is rejected. |
