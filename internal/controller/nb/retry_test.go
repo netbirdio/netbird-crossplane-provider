@@ -220,6 +220,64 @@ func TestRetryTimeout(t *testing.T) {
 	}
 }
 
+// TestRetryIncompleteBody: a response can fail after its headers have arrived.
+// That is a timeout or connection error too, so only reads are sent again.
+func TestRetryIncompleteBody(t *testing.T) {
+	cfg := retryConfig()
+	cfg.Timeout = testTimeout
+	configureForTest(t, cfg)
+
+	const body = `{"name":"group"}`
+	cases := map[string]struct {
+		method string
+		stall  bool // Keep the connection open instead of breaking it.
+		want   int
+	}{
+		"StalledRead":    {method: http.MethodGet, stall: true, want: 2},
+		"BrokenRead":     {method: http.MethodGet, want: 2},
+		"BrokenMutation": {method: http.MethodPost, want: 1},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			release := make(chan struct{})
+			rec := newRecorder(t, func(n int, w http.ResponseWriter, _ *http.Request) {
+				if n > 1 {
+					_, _ = io.WriteString(w, body)
+					return
+				}
+				_, _ = io.WriteString(w, body[:5])
+				_ = http.NewResponseController(w).Flush()
+				if tc.stall {
+					<-release
+				}
+				panic(http.ErrAbortHandler)
+			})
+			t.Cleanup(func() { close(release) })
+
+			req, err := http.NewRequestWithContext(guardContext(t), tc.method, rec.URL, nil)
+			if err != nil {
+				t.Fatalf("NewRequest: %v", err)
+			}
+			res, err := sharedHTTP.Do(req)
+			if err != nil {
+				t.Fatalf("Do: %v", err)
+			}
+			got, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			assertRequests(t, rec, tc.want)
+			if !isRead(tc.method) {
+				if err == nil {
+					t.Fatal("expected the broken body to surface as an error")
+				}
+				return
+			}
+			if err != nil || string(got) != body {
+				t.Fatalf("got body %q and error %v, want the retried response", got, err)
+			}
+		})
+	}
+}
+
 func TestRetryRewindsBody(t *testing.T) {
 	configureForTest(t, retryConfig())
 	const body = `{"name":"group"}`

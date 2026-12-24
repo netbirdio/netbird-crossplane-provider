@@ -17,7 +17,9 @@ limitations under the License.
 package auth
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"math"
 	"net/http"
 	"time"
@@ -184,10 +186,22 @@ func (c *resilientHTTPClient) wait(ctx context.Context) error {
 	return errors.Wrap(c.limiter.Wait(ctx), "cannot wait for the HTTP rate limit")
 }
 
-// send makes one attempt, applying the timeout to reads only.
+// send makes one attempt, applying the timeout to reads only. It also reads the
+// whole response to a read, so that a body that stalls or breaks off fails the
+// attempt and can be retried. The SDK reads the whole body anyway.
 func (c *resilientHTTPClient) send(req *http.Request) (*http.Response, error) {
-	if isRead(req.Method) {
-		return c.bounded.Do(req)
+	if !isRead(req.Method) {
+		return c.unbounded.Do(req)
 	}
-	return c.unbounded.Do(req)
+	res, err := c.bounded.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil {
+		return nil, errors.Wrap(err, "cannot read response body")
+	}
+	res.Body = io.NopCloser(bytes.NewReader(body))
+	return res, nil
 }
