@@ -40,6 +40,7 @@ import (
 	"github.com/crossplane/netbird-crossplane-provider/apis"
 	"github.com/crossplane/netbird-crossplane-provider/apis/v1alpha1"
 	netbird "github.com/crossplane/netbird-crossplane-provider/internal/controller"
+	auth "github.com/crossplane/netbird-crossplane-provider/internal/controller/nb"
 	"github.com/crossplane/netbird-crossplane-provider/internal/controller/settings"
 	"github.com/crossplane/netbird-crossplane-provider/internal/features"
 )
@@ -53,6 +54,7 @@ func main() {
 		syncInterval     = app.Flag("sync", "How often all resources will be double-checked for drift from the desired state.").Short('s').Default("1h").Duration()
 		pollInterval     = app.Flag("poll", "How often individual resources will be checked for drift from the desired state").Default("1m").Duration()
 		pollJitter       = app.Flag("poll-jitter", "Maximum random offset added to or subtracted from the poll interval. 0 disables it.").Default("10s").Envar("POLL_JITTER").Duration()
+		httpTimeout      = app.Flag("http-timeout", "Timeout for NetBird API GET and HEAD requests and the OAuth token request. 0 disables it.").Default(auth.DefaultHTTPTimeout.String()).Envar("HTTP_TIMEOUT").Duration()
 		maxReconcileRate = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may checked for drift from the desired state.").Default("10").Int()
 
 		namespace                  = app.Flag("namespace", "Namespace used to set as default scope in default secret store config.").Default("crossplane-system").Envar("POD_NAMESPACE").String()
@@ -133,6 +135,8 @@ func main() {
 	if settings.PollJitter != *pollJitter {
 		log.Info("Poll jitter is not smaller than the poll interval, lowering it", "requested", pollJitter.String(), "using", settings.PollJitter.String())
 	}
+
+	kingpin.FatalIfError(auth.Configure(auth.HTTPConfig{Timeout: *httpTimeout}), "Invalid --http-timeout")
 
 	kingpin.FatalIfError(netbird.Setup(mgr, o), "Cannot setup Netbird controllers")
 	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")

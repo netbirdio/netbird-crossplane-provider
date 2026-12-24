@@ -39,6 +39,12 @@ guide may also be of use.
 
 ## Provider flags
 
+### HTTP
+
+| Flag             | Env var        | Default | Description |
+|------------------|----------------|---------|-------------|
+| `--http-timeout` | `HTTP_TIMEOUT` | `10s`   | Timeout for NetBird API `GET` and `HEAD` requests and for the OAuth token request. `0` disables it; a negative value is rejected. `POST`, `PUT` and `DELETE` requests to the NetBird API are not affected: only the 1-minute reconcile deadline limits them. |
+
 ### Polling
 
 | Flag            | Env var       | Default | Description |
