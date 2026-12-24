@@ -60,6 +60,8 @@ func main() {
 		httpBackoff      = app.Flag("http-backoff", "Delay before the first retry of a NetBird API request. It doubles for each further retry, plus jitter.").Default(auth.DefaultHTTPBackoff.String()).Envar("HTTP_BACKOFF").Duration()
 		httpMaxBackoff   = app.Flag("http-max-backoff", "Longest delay between retries. A Retry-After longer than this is not waited for.").Default(auth.DefaultHTTPMaxBackoff.String()).Envar("HTTP_MAX_BACKOFF").Duration()
 		httpRetryAfter   = app.Flag("http-honor-retry-after", "Wait as long as a 429 response's Retry-After header asks.").Default(strconv.FormatBool(auth.DefaultHTTPHonorRetryAfter)).Envar("HTTP_HONOR_RETRY_AFTER").Bool()
+		httpRateLimit    = app.Flag("http-rate-limit", "NetBird API requests per second for the whole process, retries included. 0 disables the limit.").Default("0").Envar("HTTP_RATE_LIMIT").Float64()
+		httpRateBurst    = app.Flag("http-rate-burst", "NetBird API requests that may be sent at once before --http-rate-limit applies. 0 means ten times the limit, at least 1.").Default("0").Envar("HTTP_RATE_BURST").Int()
 		maxReconcileRate = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may checked for drift from the desired state.").Default("10").Int()
 
 		namespace                  = app.Flag("namespace", "Namespace used to set as default scope in default secret store config.").Default("crossplane-system").Envar("POD_NAMESPACE").String()
@@ -147,6 +149,8 @@ func main() {
 		Backoff:         *httpBackoff,
 		MaxBackoff:      *httpMaxBackoff,
 		HonorRetryAfter: *httpRetryAfter,
+		RateLimit:       *httpRateLimit,
+		RateBurst:       *httpRateBurst,
 	}), "Invalid HTTP client flags")
 
 	kingpin.FatalIfError(netbird.Setup(mgr, o), "Cannot setup Netbird controllers")

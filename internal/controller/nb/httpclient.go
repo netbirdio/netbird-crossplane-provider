@@ -17,10 +17,13 @@ limitations under the License.
 package auth
 
 import (
+	"context"
+	"math"
 	"net/http"
 	"time"
 
 	"github.com/pkg/errors"
+	"golang.org/x/time/rate"
 )
 
 // Defaults of the HTTPConfig fields.
@@ -51,6 +54,27 @@ type HTTPConfig struct {
 
 	// HonorRetryAfter makes a 429 response's Retry-After header set the delay.
 	HonorRetryAfter bool
+
+	// RateLimit is how many NetBird API requests per second the whole process
+	// may send, retries included. Zero disables the limit.
+	RateLimit float64
+
+	// RateBurst is how many requests may be sent at once before RateLimit
+	// applies. Zero picks ten times RateLimit, and at least one.
+	RateBurst int
+}
+
+// limiter returns the token bucket for the configured rate, or nil if there is
+// no limit.
+func (cfg HTTPConfig) limiter() *rate.Limiter {
+	if cfg.RateLimit == 0 {
+		return nil
+	}
+	burst := cfg.RateBurst
+	if burst == 0 {
+		burst = int(max(1, min(cfg.RateLimit*10, math.MaxInt32)))
+	}
+	return rate.NewLimiter(rate.Limit(cfg.RateLimit), burst)
 }
 
 // DefaultHTTPConfig returns the configuration used until Configure is called.
@@ -74,6 +98,10 @@ func (cfg HTTPConfig) validate() error {
 		return errors.Errorf("HTTP backoff must not be negative: %s", cfg.Backoff)
 	case cfg.MaxBackoff < 0:
 		return errors.Errorf("HTTP max backoff must not be negative: %s", cfg.MaxBackoff)
+	case cfg.RateLimit < 0 || math.IsNaN(cfg.RateLimit) || math.IsInf(cfg.RateLimit, 0):
+		return errors.Errorf("HTTP rate limit must be zero or a positive number: %v", cfg.RateLimit)
+	case cfg.RateBurst < 0:
+		return errors.Errorf("HTTP rate burst must not be negative: %d", cfg.RateBurst)
 	}
 	return nil
 }
@@ -96,6 +124,9 @@ func Configure(cfg HTTPConfig) error {
 type resilientHTTPClient struct {
 	cfg HTTPConfig
 
+	// limiter is nil if there is no rate limit.
+	limiter *rate.Limiter
+
 	// bounded is for requests that can be abandoned and sent again.
 	bounded *http.Client
 
@@ -108,17 +139,21 @@ type resilientHTTPClient struct {
 func newResilientHTTPClient(cfg HTTPConfig) *resilientHTTPClient {
 	return &resilientHTTPClient{
 		cfg:       cfg,
+		limiter:   cfg.limiter(),
 		bounded:   &http.Client{Timeout: cfg.Timeout},
 		unbounded: &http.Client{},
 	}
 }
 
-// Do sends the request, retrying it as far as the retry policy allows. When the
-// retries are used up it returns the last response or error unchanged, so the
+// Do sends the request, waiting for the rate limit before each attempt and
+// retrying as far as the retry policy allows. When the retries are used up it returns the last response or error unchanged, so the
 // SDK still builds its APIError from the response.
 func (c *resilientHTTPClient) Do(req *http.Request) (*http.Response, error) {
 	attempt := req
 	for retry := 0; ; retry++ {
+		if err := c.wait(req.Context()); err != nil {
+			return nil, err
+		}
 		res, err := c.send(attempt)
 		if retry >= c.cfg.MaxRetries || !canRewind(req) || !shouldRetry(req, res, err) {
 			return res, err
@@ -137,6 +172,15 @@ func (c *resilientHTTPClient) Do(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
+}
+
+// wait blocks until the rate limit allows another request. It returns early if
+// the context ends, or at once if the wait would outlast the context's deadline.
+func (c *resilientHTTPClient) wait(ctx context.Context) error {
+	if c.limiter == nil {
+		return nil
+	}
+	return errors.Wrap(c.limiter.Wait(ctx), "cannot wait for the HTTP rate limit")
 }
 
 // send makes one attempt, applying the timeout to reads only.

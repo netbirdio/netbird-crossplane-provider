@@ -18,12 +18,14 @@ package auth
 
 import (
 	"context"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	netbird "github.com/netbirdio/netbird/shared/management/client/rest"
 	"github.com/pkg/errors"
 )
 
@@ -164,6 +166,10 @@ func TestConfigureRejectsNegativeValues(t *testing.T) {
 		"MaxRetries": {MaxRetries: -1},
 		"Backoff":    {Backoff: -time.Second},
 		"MaxBackoff": {MaxBackoff: -time.Second},
+		"RateLimit":  {RateLimit: -1},
+		"NaNRate":    {RateLimit: math.NaN()},
+		"InfRate":    {RateLimit: math.Inf(1)},
+		"RateBurst":  {RateBurst: -1},
 	} {
 		if err := Configure(cfg); err == nil {
 			t.Errorf("%s: expected an error for a negative value", name)
@@ -171,5 +177,102 @@ func TestConfigureRejectsNegativeValues(t *testing.T) {
 	}
 	if sharedHTTP != previous {
 		t.Fatal("a rejected configuration must not replace the shared client")
+	}
+}
+
+// slowRate refills so slowly that no token comes back during a test.
+const slowRate = 0.001
+
+func TestRateLimitHoldsAcrossAuthManagers(t *testing.T) {
+	configureForTest(t, HTTPConfig{RateLimit: slowRate, RateBurst: 2})
+	rec := newRecorder(t, always(http.StatusOK))
+	ctx := guardContext(t)
+
+	clients := make([]*netbird.Client, 2)
+	for i := range clients {
+		c, err := NewAuthManager(rec.URL, "token", "token", "").GetClient(ctx)
+		if err != nil {
+			t.Fatalf("GetClient: %v", err)
+		}
+		clients[i] = c
+	}
+	send := func(c *netbird.Client) error {
+		res, err := c.NewRequest(ctx, http.MethodGet, "/api/groups", nil, nil)
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		return err
+	}
+
+	// One request each uses up the burst of two.
+	for i, c := range clients {
+		if err := send(c); err != nil {
+			t.Fatalf("request of AuthManager %d: %v", i, err)
+		}
+	}
+	for i, c := range clients {
+		if err := send(c); err == nil {
+			t.Errorf("AuthManager %d sent a request beyond the shared limit", i)
+		}
+	}
+	assertRequests(t, rec, 2)
+}
+
+func TestRateLimitCountsRetries(t *testing.T) {
+	cfg := retryConfig()
+	cfg.RateLimit, cfg.RateBurst = slowRate, 1
+	configureForTest(t, cfg)
+	rec := newRecorder(t, always(http.StatusTooManyRequests))
+
+	if err := sdkDo(guardContext(t), t, rec.URL, http.MethodGet, ""); err == nil {
+		t.Fatal("expected an error")
+	}
+	assertRequests(t, rec, 1)
+}
+
+func TestCancelInterruptsRateLimitWait(t *testing.T) {
+	// The second request would wait ten seconds for its token.
+	configureForTest(t, HTTPConfig{RateLimit: 0.1, RateBurst: 1})
+	rec := newRecorder(t, always(http.StatusOK))
+
+	// No deadline: with one too short for the wait, the limiter fails at once
+	// instead of waiting.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := sdkDo(ctx, t, rec.URL, http.MethodPost, "{}"); err != nil {
+		t.Fatalf("first request: %v", err)
+	}
+	timer := time.AfterFunc(testTimeout, cancel)
+	defer timer.Stop()
+
+	start := time.Now()
+	err := sdkDo(ctx, t, rec.URL, http.MethodPost, "{}")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected the cancellation, got %v", err)
+	}
+	if waited := time.Since(start); waited < testTimeout || waited > time.Second {
+		t.Fatalf("returned after %s, want soon after %s", waited, testTimeout)
+	}
+	assertRequests(t, rec, 1)
+}
+
+func TestRateLimitBurst(t *testing.T) {
+	if newResilientHTTPClient(DefaultHTTPConfig()).limiter != nil {
+		t.Fatal("the rate limit must be off by default")
+	}
+	cases := []struct {
+		limit float64
+		burst int
+		want  int
+	}{
+		{limit: 5, want: 50},
+		{limit: 0.01, want: 1},
+		{limit: 5, burst: 3, want: 3},
+		{limit: math.MaxFloat64, want: math.MaxInt32},
+	}
+	for _, tc := range cases {
+		if got := (HTTPConfig{RateLimit: tc.limit, RateBurst: tc.burst}).limiter().Burst(); got != tc.want {
+			t.Errorf("burst for limit %v and burst %d = %d, want %d", tc.limit, tc.burst, got, tc.want)
+		}
 	}
 }
