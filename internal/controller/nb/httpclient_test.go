@@ -242,10 +242,10 @@ func TestCancelInterruptsRateLimitWait(t *testing.T) {
 	if err := sdkDo(ctx, t, rec.URL, http.MethodPost, "{}"); err != nil {
 		t.Fatalf("first request: %v", err)
 	}
+	start := time.Now()
 	timer := time.AfterFunc(testTimeout, cancel)
 	defer timer.Stop()
 
-	start := time.Now()
 	err := sdkDo(ctx, t, rec.URL, http.MethodPost, "{}")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected the cancellation, got %v", err)
