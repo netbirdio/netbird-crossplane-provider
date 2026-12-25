@@ -278,6 +278,26 @@ func TestRetryIncompleteBody(t *testing.T) {
 	}
 }
 
+func TestRetryAfterIncompleteBody(t *testing.T) {
+	configureForTest(t, retryConfig())
+	rec := newRecorder(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.Header().Set("Content-Length", "10")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, "short")
+	})
+
+	req, err := http.NewRequestWithContext(guardContext(t), http.MethodGet, rec.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sharedHTTP.Do(req)
+	assertRequests(t, rec, 1)
+	if res != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("got response %v and error %v, want only the body-read error", res, err)
+	}
+}
+
 func TestRetryRewindsBody(t *testing.T) {
 	configureForTest(t, retryConfig())
 	const body = `{"name":"group"}`

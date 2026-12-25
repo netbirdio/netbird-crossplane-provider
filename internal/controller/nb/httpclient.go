@@ -158,12 +158,12 @@ func (c *resilientHTTPClient) Do(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		res, err := c.send(attempt)
-		if retry >= c.cfg.MaxRetries || !canRewind(req) || !shouldRetry(req, res, err) {
-			return res, err
-		}
 		delay, ok := c.cfg.retryDelay(retry, res)
-		if !ok {
-			return res, err
+		if !ok || retry >= c.cfg.MaxRetries || !canRewind(req) || !shouldRetry(req, res, err) {
+			if err != nil {
+				return nil, err
+			}
+			return res, nil
 		}
 		if err == nil {
 			discard(res)
@@ -200,7 +200,8 @@ func (c *resilientHTTPClient) send(req *http.Request) (*http.Response, error) {
 	body, err := io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if err != nil {
-		return nil, errors.Wrap(err, "cannot read response body")
+		// Keep the headers for the retry decision even though the body is unusable.
+		return res, errors.Wrap(err, "cannot read response body")
 	}
 	res.Body = io.NopCloser(bytes.NewReader(body))
 	return res, nil
