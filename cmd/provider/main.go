@@ -20,6 +20,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"gopkg.in/alecthomas/kingpin.v2"
@@ -40,6 +41,8 @@ import (
 	"github.com/crossplane/netbird-crossplane-provider/apis"
 	"github.com/crossplane/netbird-crossplane-provider/apis/v1alpha1"
 	netbird "github.com/crossplane/netbird-crossplane-provider/internal/controller"
+	auth "github.com/crossplane/netbird-crossplane-provider/internal/controller/nb"
+	"github.com/crossplane/netbird-crossplane-provider/internal/controller/settings"
 	"github.com/crossplane/netbird-crossplane-provider/internal/features"
 )
 
@@ -51,6 +54,14 @@ func main() {
 
 		syncInterval     = app.Flag("sync", "How often all resources will be double-checked for drift from the desired state.").Short('s').Default("1h").Duration()
 		pollInterval     = app.Flag("poll", "How often individual resources will be checked for drift from the desired state").Default("1m").Duration()
+		pollJitter       = app.Flag("poll-jitter", "Maximum random offset added to or subtracted from the poll interval. 0 disables it.").Default("10s").Envar("POLL_JITTER").Duration()
+		httpTimeout      = app.Flag("http-timeout", "Timeout for each attempt of a NetBird API GET or HEAD request, and for the OAuth token request. 0 disables it.").Default(auth.DefaultHTTPTimeout.String()).Envar("HTTP_TIMEOUT").Duration()
+		httpMaxRetries   = app.Flag("http-max-retries", "Retries of a NetBird API request after the first attempt. POST, PUT and DELETE are retried only on 429. 0 disables retries.").Default(strconv.Itoa(auth.DefaultHTTPMaxRetries)).Envar("HTTP_MAX_RETRIES").Int()
+		httpBackoff      = app.Flag("http-backoff", "Delay before the first retry of a NetBird API request. It doubles for each further retry, plus jitter.").Default(auth.DefaultHTTPBackoff.String()).Envar("HTTP_BACKOFF").Duration()
+		httpMaxBackoff   = app.Flag("http-max-backoff", "Longest delay between retries. A Retry-After longer than this is not waited for.").Default(auth.DefaultHTTPMaxBackoff.String()).Envar("HTTP_MAX_BACKOFF").Duration()
+		httpRetryAfter   = app.Flag("http-honor-retry-after", "Wait as long as a 429 response's Retry-After header asks.").Default(strconv.FormatBool(auth.DefaultHTTPHonorRetryAfter)).Envar("HTTP_HONOR_RETRY_AFTER").Bool()
+		httpRateLimit    = app.Flag("http-rate-limit", "NetBird API requests per second for the whole process, retries included. 0 disables the limit.").Default("0").Envar("HTTP_RATE_LIMIT").Float64()
+		httpRateBurst    = app.Flag("http-rate-burst", "NetBird API requests that may be sent at once before --http-rate-limit applies. 0 means ten times the limit, at least 1.").Default("0").Envar("HTTP_RATE_BURST").Int()
 		maxReconcileRate = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may checked for drift from the desired state.").Default("10").Int()
 
 		namespace                  = app.Flag("namespace", "Namespace used to set as default scope in default secret store config.").Default("crossplane-system").Envar("POD_NAMESPACE").String()
@@ -125,6 +136,22 @@ func main() {
 		o.Features.Enable(feature.EnableBetaManagementPolicies)
 		log.Info("Beta feature enabled", "flag", feature.EnableBetaManagementPolicies)
 	}
+
+	settings.PollJitter, err = settings.PollJitterFor(*pollJitter, *pollInterval)
+	kingpin.FatalIfError(err, "Invalid --poll-jitter")
+	if settings.PollJitter != *pollJitter {
+		log.Info("Poll jitter is not smaller than the poll interval, lowering it", "requested", pollJitter.String(), "using", settings.PollJitter.String())
+	}
+
+	kingpin.FatalIfError(auth.Configure(auth.HTTPConfig{
+		Timeout:         *httpTimeout,
+		MaxRetries:      *httpMaxRetries,
+		Backoff:         *httpBackoff,
+		MaxBackoff:      *httpMaxBackoff,
+		HonorRetryAfter: *httpRetryAfter,
+		RateLimit:       *httpRateLimit,
+		RateBurst:       *httpRateBurst,
+	}), "Invalid HTTP client flags")
 
 	kingpin.FatalIfError(netbird.Setup(mgr, o), "Cannot setup Netbird controllers")
 	kingpin.FatalIfError(mgr.Start(ctrl.SetupSignalHandler()), "Cannot start controller manager")
