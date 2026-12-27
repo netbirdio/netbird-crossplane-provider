@@ -22,7 +22,6 @@ package auth
 
 import (
 	"context"
-	"io"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -31,10 +30,6 @@ import (
 
 	"github.com/pkg/errors"
 )
-
-// maxDrain is how much of a discarded response is read so that its connection
-// can be reused.
-const maxDrain = 4 << 10
 
 // isRead reports whether a request with this method changes nothing, so that it
 // is safe to abandon and to send again. Every other method is a mutation.
@@ -129,12 +124,6 @@ func rewind(req *http.Request) (*http.Request, error) {
 	}
 	next.Body = body
 	return next, nil
-}
-
-// discard drains and closes the body of a response that will be retried.
-func discard(res *http.Response) {
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxDrain))
-	_ = res.Body.Close()
 }
 
 // sleep waits for d, or until the context ends.

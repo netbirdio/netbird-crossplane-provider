@@ -166,7 +166,9 @@ func (c *resilientHTTPClient) Do(req *http.Request) (*http.Response, error) {
 			return res, nil
 		}
 		if err == nil {
-			discard(res)
+			// A discarded write response can stall after the 429 headers.
+			// Close it without draining so the retry can start on time.
+			_ = res.Body.Close()
 		}
 		if err := sleep(req.Context(), delay); err != nil {
 			return nil, errors.Wrap(err, "stopped waiting to retry")

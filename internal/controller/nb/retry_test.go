@@ -298,6 +298,37 @@ func TestRetryAfterIncompleteBody(t *testing.T) {
 	}
 }
 
+func TestRetryWriteWithStalled429Body(t *testing.T) {
+	configureForTest(t, retryConfig())
+	const body = `{"name":"group"}`
+	release := make(chan struct{})
+	rec := newRecorder(t, func(n int, w http.ResponseWriter, _ *http.Request) {
+		if n == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Errorf("flush 429 headers: %v", err)
+				return
+			}
+			<-release
+			return
+		}
+		reply(w, http.StatusOK)
+	})
+	// Keep the first body stalled until the retry finishes, even if the
+	// client closes its connection. Release it before the server shuts down.
+	t.Cleanup(func() { close(release) })
+
+	if err := sdkDo(guardContext(t), t, rec.URL, http.MethodPost, body); err != nil {
+		t.Fatalf("expected the retry to succeed while the 429 body stalled: %v", err)
+	}
+	assertRequests(t, rec, 2)
+	for i, got := range rec.requests() {
+		if got != body {
+			t.Errorf("attempt %d sent body %q, want %q", i+1, got, body)
+		}
+	}
+}
+
 func TestRetryRewindsBody(t *testing.T) {
 	configureForTest(t, retryConfig())
 	const body = `{"name":"group"}`
