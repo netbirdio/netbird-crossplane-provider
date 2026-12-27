@@ -49,7 +49,7 @@ These flags control the requests to the NetBird API.
 | `--http-max-retries`       | `HTTP_MAX_RETRIES`       | `2`     | Retries after the first attempt. `0` disables retries. |
 | `--http-backoff`           | `HTTP_BACKOFF`           | `500ms` | Delay before the first retry. It doubles for each further retry, plus up to half as much again in jitter. |
 | `--http-max-backoff`       | `HTTP_MAX_BACKOFF`       | `5s`    | Longest delay between two attempts. |
-| `--http-honor-retry-after` | `HTTP_HONOR_RETRY_AFTER` | `true`  | Wait as long as the `Retry-After` header of a 429 response asks. If that is longer than `--http-max-backoff`, the request is not retried and the reconcile loop tries again later. Turn off with `--no-http-honor-retry-after`. |
+| `--http-honor-retry-after` | `HTTP_HONOR_RETRY_AFTER` | `true`  | Wait as long as the `Retry-After` header of a 429 response asks, within one reconcile. If that is longer than `--http-max-backoff`, the request is not retried. The delay is not remembered across reconciles, so the next one may contact the API sooner than the server asked. Turn off with `--no-http-honor-retry-after`. |
 | `--http-rate-limit`        | `HTTP_RATE_LIMIT`        | `0`     | NetBird API requests per second. `0` means no limit. |
 | `--http-rate-burst`        | `HTTP_RATE_BURST`        | `0`     | Requests that may be sent at once before the rate limit applies. `0` means ten times `--http-rate-limit`, at least 1. |
 

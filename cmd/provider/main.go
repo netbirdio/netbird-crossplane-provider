@@ -59,7 +59,7 @@ func main() {
 		httpMaxRetries   = app.Flag("http-max-retries", "Retries of a NetBird API request after the first attempt. POST, PUT and DELETE are retried only on 429. 0 disables retries.").Default(strconv.Itoa(auth.DefaultHTTPMaxRetries)).Envar("HTTP_MAX_RETRIES").Int()
 		httpBackoff      = app.Flag("http-backoff", "Delay before the first retry of a NetBird API request. It doubles for each further retry, plus jitter.").Default(auth.DefaultHTTPBackoff.String()).Envar("HTTP_BACKOFF").Duration()
 		httpMaxBackoff   = app.Flag("http-max-backoff", "Longest delay between retries. A Retry-After longer than this is not waited for.").Default(auth.DefaultHTTPMaxBackoff.String()).Envar("HTTP_MAX_BACKOFF").Duration()
-		httpRetryAfter   = app.Flag("http-honor-retry-after", "Wait as long as a 429 response's Retry-After header asks.").Default(strconv.FormatBool(auth.DefaultHTTPHonorRetryAfter)).Envar("HTTP_HONOR_RETRY_AFTER").Bool()
+		httpRetryAfter   = app.Flag("http-honor-retry-after", "Wait as long as a 429 response's Retry-After header asks, for retries within one reconcile.").Default(strconv.FormatBool(auth.DefaultHTTPHonorRetryAfter)).Envar("HTTP_HONOR_RETRY_AFTER").Bool()
 		httpRateLimit    = app.Flag("http-rate-limit", "NetBird API requests per second for the whole process, retries included. 0 disables the limit.").Default("0").Envar("HTTP_RATE_LIMIT").Float64()
 		httpRateBurst    = app.Flag("http-rate-burst", "NetBird API requests that may be sent at once before --http-rate-limit applies. 0 means ten times the limit, at least 1.").Default("0").Envar("HTTP_RATE_BURST").Int()
 		maxReconcileRate = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may checked for drift from the desired state.").Default("10").Int()
