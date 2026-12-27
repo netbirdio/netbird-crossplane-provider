@@ -134,7 +134,11 @@ func (a *AuthManager) refreshToken(ctx context.Context) error {
 		expiresIn = 24 * time.Hour
 	}
 
-	a.client = netbird.NewWithBearerToken(a.endpoint, token)
+	a.client = netbird.NewWithOptions(
+		netbird.WithManagementURL(a.endpoint),
+		netbird.WithBearerToken(token),
+		netbird.WithHttpClient(sharedHTTP),
+	)
 	a.lastTokenTime = time.Now()
 	a.expiresIn = expiresIn
 	a.log.Info("Token refreshed", "a.lastTokenTime", a.lastTokenTime)
@@ -166,7 +170,9 @@ func (a *AuthManager) getOauthToken(ctx context.Context) (string, time.Duration,
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
-	res, err := http.DefaultClient.Do(req)
+	// Bounded although it is a POST: the caller holds the AuthManager's mutex,
+	// and asking for a token again is safe.
+	res, err := sharedHTTP.bounded.Do(req)
 	if err != nil {
 		return "", 0, errors.Wrap(err, "failed to request token")
 	}
